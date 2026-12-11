@@ -861,15 +861,19 @@
         "icon": "cat",
         "pages":[
                 {
-                  "group": "API Abuse",
+                  "group": "API Security Issues",
                   "pages": [
-                    "docs/OWASP/API Abuse/API Abuse",
-                    "docs/OWASP/API Abuse/BFLA",
-                    "docs/OWASP/API Abuse/BOLA",
-                    "docs/OWASP/API Abuse/DOM vs BOM",
-                    "docs/OWASP/API Abuse/Excessive Data Exposure",
-                    "docs/OWASP/API Abuse/IDOR",
-                    "docs/OWASP/API Abuse/Mass Assignment"
+                   {
+                     "group": "API Misconfiguration",
+                     "pages":[
+                      "docs/OWASP/API Security Issues/API Misconfiguration/BFLA",
+                      "docs/OWASP/API Security Issues/API Misconfiguration/BOLA",
+                      "docs/OWASP/API Security Issues/API Misconfiguration/Excessive Data Exposure",
+                      "docs/OWASP/API Security Issues/API Misconfiguration/IDOR",
+                      "docs/OWASP/API Security Issues/API Misconfiguration/Mass Assignment"
+                     ]
+                   },
+                   "docs/OWASP/API Security Issues/DOM vs BOM"
                   ],
                   "expanded": false
                 },

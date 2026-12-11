@@ -1,0 +1,321 @@
+---
+title: API Architectures & Enumeration
+description: Deep dive into RPC, REST, SOAP, and GraphQL APIs, their structural differences, HTTP examples, and advanced enumeration strategies.
+draft: false
+tags:
+  - API Security
+  - REST
+  - GraphQL
+  - SOAP
+  - RPC
+  - Enumeration
+---
+
+![API Abuse overview](/docs/Asset/Pasted%20image%2020260819163328.png)
+
+<Callout type="info" title="Overview">
+Not all APIs are built the same. The architectural style dictates how the API communicates, what methods it uses, and most importantly, **how we enumerate and attack it**. 
+
+This note provides a deep dive into the four primary API architectures: **RPC, REST, SOAP, and GraphQL**, complete with HTTP examples, workflow diagrams, and advanced API Recon strategies.
+</Callout>
+
+```mermaid
+flowchart TD
+    A["API Architectures"] --> B["RPC-Style"]
+    A --> C["REST / RESTful"]
+    A --> D["SOAP"]
+    A --> E["GraphQL"]
+
+    B --> B1["JSON-RPC / XML-RPC"]
+    B1 --> B2["Methods: GET, POST only"]
+    B2 --> B3["Action: Call Function Name"]
+
+    C --> C1["Resource-based"]
+    C1 --> C2["Methods: GET, POST, PUT, DELETE, PATCH"]
+    C2 --> C3["Action: Manipulate Resource"]
+
+    D --> D1["WSDL / WADL defined"]
+    D1 --> D2["Methods: POST only"]
+    D2 --> D3["Action: XML Envelope"]
+
+    E --> E1["Single Endpoint"]
+    E1 --> E2["Methods: GET, POST"]
+    E2 --> E3["Action: Query / Mutation (Colon syntax)"]
+
+    style A fill:#f4a261,stroke:#333,stroke-width:2px,color:#000
+    style B fill:#8bc34a,stroke:#333,stroke-width:1px,color:#000
+    style C fill:#8bc34a,stroke:#333,stroke-width:1px,color:#000
+    style D fill:#8bc34a,stroke:#333,stroke-width:1px,color:#000
+    style E fill:#8bc34a,stroke:#333,stroke-width:1px,color:#000
+```
+
+## API Recon: Documentation & Discovery
+
+Before attacking an API, you must discover its documentation. API documentation reveals **API Calls, Endpoints, Roles, and Parameters**. The approach depends on whether the API is public or internal.
+
+### 1. Public APIs
+For well-known services (Google, Twitter, etc.), documentation is usually public. You can find them using API directories:
+- [ProgrammableWeb](https://www.programmableweb.com)
+- [Public APIs](https://public-apis.xyz)
+- [API List](https://apilist.fun)
+
+### 2. Internal APIs (REST & RPC-Style)
+Internal APIs require reconnaissance. The goal is to find **IDLs (Interface Description Languages)** like Swagger/OpenAPI.
+
+1. **Google Dorking:** Search for exposed Swagger instances.
+   ```text
+   inurl:/swagger/index.html
+   inurl:/api-docs
+   ```
+   *Example paths to look for:*
+   - `https://api.example.com/swagger/index.html`
+   - `https://app.example.com/swagger/index.html`
+   - `https://api.internal.example.com/corporations/swagger-ui/`
+
+2. **Wayback Machine:** Even if documentation is removed, it might exist in web archives. For example, searching for `api.example.com` on the Wayback Machine might reveal an old Help page:
+   - `https://web.archive.org/web/20191222072140/http://api.example.com/Help`
+
+3. **Fuzzing:** If documentation is hidden, brute-force the paths.
+   - [ffuf](https://github.com/ffuf/ffuf): Fuzz paths like `/api/v1/FUZZ`.
+   - [nuclei](https://github.com/projectdiscovery/nuclei): Use Nuclei templates to automatically detect exposed Swagger panels and API keys.
+   - **Burp Intruder:** Fuzz HTTP methods on discovered endpoints.
+
+### 3. Internal APIs (GraphQL)
+GraphQL typically exposes a single endpoint (e.g., `/graphql`). Recon focuses on finding the IDE and extracting the schema.
+
+1. **Google Dorking:** Search for exposed GraphQL IDEs (GraphiQL).
+   ```text
+   inurl:/graphiql
+   ```
+   *Example path:* `https://example.com/graphiql/`
+
+2. **Fuzzing & Detection:** Use [nuclei GraphQL templates](https://github.com/projectdiscovery/nuclei-templates/tree/master/http/technologies) to detect hidden GraphQL endpoints.
+
+3. **Introspection (Enabled):** Send an introspection query to dump the schema. (See the GraphQL section below for the exact payload).
+   - **Target Example:** `https://api.example.com/graphql`
+   - **Visualization:** Paste the introspection output into [GraphQL Voyager](https://apis.guru/graphql-voyager/) to see the entire API as an interactive graph.
+   - **Analysis:** Use the **InQL Burp Extension** to automatically parse the schema.
+
+4. **Introspection (Disabled):** If the server blocks introspection, you must brute-force the schema.
+   - **Tool:** [Clairvoyance](https://github.com/nikitastupin/clairvoyance) reconstructs GraphQL schemas by brute-forcing field names.
+   - **Target Example:** `api.example.com` (tested with Clairvoyance).
+
+---
+
+## Architecture Deep Dive
+
+### 1. RPC-Style (JSON-RPC / XML-RPC)
+
+**RPC (Remote Procedure Call)** is **action-oriented**. It is designed to call a specific function on the server and retrieve the result. It typically comes in two formats: **JSON-RPC** and **XML-RPC**.
+
+- **Methods:** Only `GET` and `POST` are used.
+- **Concept:** You send a request asking the server to execute a function (e.g., `getUser`). The function name must be discovered.
+
+#### How it Works
+```mermaid
+sequenceDiagram
+    participant Client
+    participant Server
+    Client->>Server: POST /jsonrpc {"method": "getUser", "params": ["1"]}
+    Server->>Server: Executes function getUser("1")
+    Server-->>Client: Returns JSON result of function
+```
+
+#### HTTP Request Example
+```http
+POST /jsonrpc HTTP/1.1
+Host: victim.com
+Content-Type: application/json
+
+{
+  "method": "getUser",
+  "params": ["123"],
+  "id": 1
+}
+```
+
+#### Enumeration Strategy
+- **XML-RPC System Methods:** XML-RPC often exposes a `system.listMethods` function. Send a request asking for it to dump all available functions.
+- **Fuzzing with ffuf:** Use `ffuf` to brute-force the `method` parameter in the JSON body.
+  ```bash
+  ffuf -u -X POST -d '{"method":"FUZZ","params":[],"id":1}' -w api_methods.txt
+  ```
+
+---
+
+### 2. REST / RESTful
+
+**REST (Representational State Transfer)** is **resource-oriented**. It treats server objects as resources (like `/users` or `/invoices`) and uses standard HTTP methods to interact with them.
+
+- **Methods:** `GET` (read), `POST` (create), `PUT/PATCH` (update), `DELETE` (remove).
+- **Concept:** You interact with a resource URI (e.g., `/api/users/1`).
+
+#### How it Works
+```mermaid
+sequenceDiagram
+    participant Client
+    participant Server
+    Client->>Server: GET /api/v1/users/1
+    Server->>Server: Fetches user 1 from DB
+    Server-->>Client: 200 OK (JSON representation of user)
+    Client->>Server: DELETE /api/v1/users/1
+    Server-->>Client: 204 No Content (User deleted)
+```
+
+#### HTTP Request Example
+```http
+GET /api/v1/users/1 HTTP/1.1
+Host: victim.com
+Authorization: Bearer <JWT_TOKEN>
+Accept: application/json
+```
+
+#### Enumeration Strategy
+1. **Swagger Discovery:** Look for `swagger.json` or `/openapi.json`.
+2. **Swagger UI Import:** If you find a Swagger JSON file on the target, go to [Swagger Editor](https://editor.swagger.io/), click `File -> Import URL`, and paste the target's JSON URL. It will render a complete, interactive UI allowing you to test every endpoint directly from your browser.
+3. **Path Fuzzing:** Use `ffuf` to discover hidden endpoints.
+   ```bash
+   ffuf -u https://victim.com/api/FUZZ -w /usr/share/seclists/Discovery/Web-Content/api/api-endpoints.txt
+   ```
+
+---
+
+### 3. SOAP
+
+**SOAP (Simple Object Access Protocol)** is a highly structured, XML-based protocol. It is heavily used in enterprise environments and legacy systems.
+
+- **Methods:** Strictly `POST`.
+- **Concept:** All requests are wrapped in a standard XML "envelope" containing a Header and a Body.
+- **Definition:** Defined by **WSDL** (Web Services Description Language).
+
+#### How it Works
+```mermaid
+sequenceDiagram
+    participant Client
+    participant Server
+    Client->>Server: POST /Service.asmx (XML Envelope containing action)
+    Server->>Server: Parses XML, executes action
+    Server-->>Client: XML Envelope response
+```
+
+#### HTTP Request Example
+```http
+POST /Service.asmx HTTP/1.1
+Host: victim.com
+Content-Type: text/xml; charset=utf-8
+SOAPAction: "http://tempuri.org/GetUser"
+
+<?xml version="1.0" encoding="utf-8"?>
+<soap:Envelope xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">
+  <soap:Body>
+    <GetUser xmlns="http://tempuri.org/">
+      <userId>123</userId>
+    </GetUser>
+  </soap:Body>
+</soap:Envelope>
+```
+
+#### Enumeration Strategy
+- **Find WSDL:** Look for `?wsdl` at the end of endpoints (e.g., `https://victim.com/api/Service.asmx?wsdl`).
+- **Parse WSDL:** Use **soapUI** to import the WSDL file. It will automatically list all available functions, required parameters, and data types, and let you build requests visually.
+- **Common Vulnerabilities:** XXE (XML External Entity) is the primary attack vector here.
+
+---
+
+### 4. GraphQL
+
+**GraphQL** is a modern query language for APIs. It gives the client the power to ask for exactly what they need, using a single endpoint.
+
+- **Methods:** `GET` or `POST`.
+- **Concept:** Instead of multiple endpoints, there is only **one endpoint** (e.g., `/graphql`). You send queries using the colon syntax.
+
+#### How it Works
+```mermaid
+sequenceDiagram
+    participant Client
+    participant Server
+    Client->>Server: POST /graphql { user(id:1) { name email } }
+    Server->>Server: Resolves Query via Schema
+    Server-->>Client: Returns ONLY requested fields (name, email)
+```
+
+#### HTTP Request Example (Normal Query)
+```http
+POST /graphql HTTP/1.1
+Host: victim.com
+Content-Type: application/json
+
+{
+  "query": "{ user(id: 1) { name email password_hash } }"
+}
+```
+
+#### Enumeration Strategy
+
+1. **Introspection Query (Enabled):** If introspection is allowed, you must send a specific query to the `/graphql` endpoint to ask the API to describe itself. This dumps the entire schema (Queries, Mutations, and Types).
+
+   <Accordion title="The Introspection HTTP Request">
+     Send this POST request to the GraphQL endpoint. It uses fragments (`...TypeRef`) to recursively resolve all types.
+     ```http
+     POST /graphql HTTP/1.1
+     Host: api.example.com
+     Content-Type: application/json
+
+     {
+       "query": "{ __schema { queryType { name } mutationType { name } subscriptionType { name } types { ...FullType } directives { name description locations args { ...InputValue } } } } fragment FullType on __Type { kind name description fields(includeDeprecated: true) { name description args { ...InputValue } type { ...TypeRef } isDeprecated deprecationReason } inputFields { ...InputValue } interfaces { ...TypeRef } enumValues(includeDeprecated: true) { name description isDeprecated deprecationReason } possibleTypes { ...TypeRef } } fragment InputValue on __InputValue { name description type { ...TypeRef } defaultValue } fragment TypeRef on __Type { kind name ofType { kind name ofType { kind name ofType { kind name ofType { kind name } } } } }"
+     }
+     ```
+   </Accordion>
+
+2. **Visualizing the Schema:** Copy the JSON response from the introspection query.
+   - Go to [GraphQL Voyager](https://apis.guru/graphql-voyager/).
+   - Change the schema input to "Introspection" and paste the JSON.
+   - Voyager will draw an interactive node graph of the entire database structure, showing how queries and types are related.
+
+3. **Testing Queries and Mutations:** While Voyager is great for visualization, you need to actually test the queries. This is where **InQL** comes in.
+   - Install the [InQL Extension](https://github.com/doyensec/inql) in Burp Suite.
+   - Send any request to the `/graphql` endpoint to Burp's Repeater.
+   - InQL will automatically detect the endpoint, run the introspection query, and generate a clean sidebar.
+   - It lists all **Queries** and **Mutations**. You can click any of them, and InQL will automatically generate the exact HTTP request payload needed to execute that query, ready for you to send.
+
+4. **Introspection Query (Disabled):** If the server blocks introspection, you cannot use the query above.
+   - Use [Clairvoyance](https://github.com/nikitastupin/clairvoyance) to brute-force the schema and reconstruct it by guessing field names based on a wordlist.
+
+---
+
+## Tools Reference
+
+<CardGroup cols={2}>
+  <Card title="ffuf" icon="search" href="https://github.com/ffuf/ffuf">
+    **Web Fuzzer**
+    Essential for brute-forcing REST API paths (`/api/FUZZ`) and RPC method names in POST bodies.
+  </Card>
+  <Card title="waybackurls" icon="archive" href="https://github.com/tomnomnom/waybackurls">
+    **Historical Discovery**
+    Fetches all known URLs for a domain from the Wayback Machine. Great for finding deprecated REST API parameters and documentation.
+  </Card>
+  <Card title="nuclei" icon="bug" href="https://github.com/projectdiscovery/nuclei">
+    **Vulnerability Scanner**
+    Uses templates to automatically scan for exposed Swagger panels, API keys, and GraphQL endpoints.
+  </Card>
+  <Card title="InQL" icon="shield" href="https://github.com/doyensec/inql">
+    **GraphQL Scanner (Burp)**
+    Automatically runs introspection, parses the schema, and generates ready-to-use Query/Mutation payloads in Burp Suite.
+  </Card>
+  <Card title="Clairvoyance" icon="eye-off" href="https://github.com/nikitastupin/clairvoyance">
+    **GraphQL Blind Fuzzer**
+    Reconstructs GraphQL schemas when introspection is disabled by brute-forcing field names.
+  </Card>
+  <Card title="soapUI" icon="code" href="https://www.soapui.org/">
+    **SOAP Tester**
+    The industry-standard tool for parsing WSDL files and testing SOAP web services.
+  </Card>
+  <Card title="GraphQL Voyager" icon="git-branch" href="https://apis.guru/graphql-voyager/">
+    **Schema Visualizer**
+    Paste your GraphQL introspection output here to see the entire API schema as an interactive node graph.
+  </Card>
+  <Card title="Swagger Editor" icon="file-text" href="https://editor.swagger.io/">
+    **REST API UI**
+    Import target `swagger.json` URLs here to get a ready-to-use testing interface for REST APIs.
+  </Card>
+</CardGroup>
